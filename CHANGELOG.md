@@ -6,6 +6,7 @@
 - *(release)* Update changelog for v0.2.7 (#200)
 - *(release)* Update changelog for v0.2.7 (#205)
 - *(release)* Update changelog for v0.2.7 (#208)
+- *(release)* Update changelog for v0.2.7 (#209)
 
 ### 💼 Other
 
