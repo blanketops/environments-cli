@@ -3,9 +3,11 @@
 ### ⚙️ Miscellaneous Tasks
 
 - Sync develop with main after release/v0.2.6
+- *(release)* Update changelog for v0.2.7 (#200)
 
 ### 💼 Other
 
+- Merge release/v0.2.7 into main
 - Merge release/v0.2.7 into main
 ## [0.2.6] - 2026-11-29
 
