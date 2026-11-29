@@ -53,7 +53,7 @@ jobs:
         id: cleaner-token
         uses: actions/create-github-app-token@v3
         with:
-          client-id: ${{ vars.CLEANER_CLIENT_ID }}
+          client-id: ${{ secrets.CLEANER_CLIENT_ID }}
           private-key: ${{ secrets.CLEANER_APP_PRIVATE_KEY }}
           # owner/repositories omitted on purpose: schedule events carry no
           # reliable repository in github.event, so the action defaults to the
