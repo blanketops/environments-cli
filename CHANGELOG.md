@@ -1,3 +1,18 @@
+## [0.2.6] - 2026-11-29
+
+### ⚙️ Miscellaneous Tasks
+
+- Sync develop with main after release/v0.2.5
+- Switch self-hosted runners to GitHub-hosted ubuntu-latest
+- Install cosign/ko/crane/syft/buf on hosted runners
+
+### ◀️ Revert
+
+- Restore self-hosted runners (billing blocks hosted runners)
+
+### 💼 Other
+
+- Merge release/v0.2.6 into main
 ## [0.2.5] - 2026-11-21
 
 ### 📚 Documentation
@@ -9,6 +24,7 @@
 - *(ci)* Bump blanketops/environments-bots from 0.1.0 to 0.1.1 (#162)
 - Sync develop with main after release/v0.2.4
 - Fix GitHub App token scope for release workflow (#166)
+- *(release)* Update changelog for v0.2.5 (#179)
 
 ### 💼 Other
 
