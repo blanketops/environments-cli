@@ -126,3 +126,7 @@ curl -LO https://github.com/blanketops/environments-cli/releases/latest/download
 cosign verify-blob --certificate-identity-regexp ".*" --signature bops-env-static.sig bops-env-static
 gh attest verify bops-env-static --owner blanketops
 ```
+
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE) for details.
