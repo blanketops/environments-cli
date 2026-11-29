@@ -1,3 +1,12 @@
+## [0.2.7] - 2026-11-29
+
+### ⚙️ Miscellaneous Tasks
+
+- Sync develop with main after release/v0.2.6
+
+### 💼 Other
+
+- Merge release/v0.2.7 into main
 ## [0.2.6] - 2026-11-29
 
 ### ⚙️ Miscellaneous Tasks
@@ -5,6 +14,7 @@
 - Sync develop with main after release/v0.2.5
 - Switch self-hosted runners to GitHub-hosted ubuntu-latest
 - Install cosign/ko/crane/syft/buf on hosted runners
+- *(release)* Update changelog for v0.2.6 (#186)
 
 ### ◀️ Revert
 
