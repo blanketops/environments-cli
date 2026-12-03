@@ -194,15 +194,15 @@ Providers:
   aws     AWS Secrets Manager
           Args: <region> [path-prefix]
           Example: bops-env secrets bootstrap aws us-east-1 /blanketops
-  
+
   azure     Azure Key Vault
           Args: <vault-url>
           Example: bops-env secrets bootstrap azure https://myvault.vault.azure.net
-  
+
   gcp       Google Cloud Secret Manager
           Args: <project-id>
           Example: bops-env secrets bootstrap gcp my-gcp-project
-  
+
   vault     HashiCorp Vault (KV v2)
           Args: <addr> <token> [mount]
           Example: bops-env secrets bootstrap vault http://vault:8200 root secret
@@ -211,12 +211,29 @@ Flags (for bootstrap):
   --dry-run, --preview    Show what operations would be performed without executing
   -y, --yes               Skip confirmation prompt (for automation)
 
+Secret values (resolved in priority order):
+  1. Explicit BOPS_* env vars (CI/CD):
+     BOPS_GITHUB_API_TOKEN, BOPS_CROSSPLANE_GITHUB_TOKEN,
+     BOPS_GITHUB_WEBHOOK_SECRET, BOPS_SSH_PRIVATE_KEY_FILE,
+     BOPS_SSH_PUBLIC_KEY_FILE, BOPS_REGISTRY_CONFIG,
+     BOPS_GHCR_USER, BOPS_GHCR_TOKEN, BOPS_REGISTRY_HOST
+  2. Local .env file (~/.env or ./.env):
+     Same BOPS_* keys as above
+  3. Docker config.json ghcr.io auth (for blanketops user)
+  4. Legacy GITHUB_TOKEN / GH_PAT env vars
+  5. Placeholder (skipped with warning)
+
 Examples:
   bops-env secrets bootstrap aws us-east-1
   bops-env secrets bootstrap aws us-east-1 --dry-run
   bops-env secrets bootstrap gcp my-project --preview
   bops-env secrets bootstrap vault http://vault:8200 token secret -y
   bops-env secrets verify gcp my-project
+
+Environment file:
+  cp .env.example ~/.env   # or ./.env
+  # edit ~/.env with real values
+  bops-env secrets bootstrap vault http://vault:8200 token secret
 `
 
 	helpReport = `Send test/benchmark results to Allure server.
@@ -235,10 +252,10 @@ Flags:
 Examples:
   # Send test results from file
   bops-env report -f test-output.json
-  
+
   # Send benchmark results from stdin
   go test ./... -bench=. -benchmem -json | bops-env report --type benchmark
-  
+
   # Send with custom run ID
   bops-env report -f output.json --run-id "ci-123"
 
@@ -488,36 +505,36 @@ func main() {
 			os.Exit(1)
 		}
 		subCmd := os.Args[2]
-			provider := ""
-			args := []string{}
-			dryRun := false
-			skipConfirm := false
-			if len(os.Args) >= 4 {
-				provider = os.Args[3]
-			}
-			// Parse remaining args for provider args and flags
-			for i := 4; i < len(os.Args); i++ {
-				arg := os.Args[i]
-				switch arg {
-				case "--dry-run", "--preview":
-					dryRun = true
-				case "-y", "--yes":
-					skipConfirm = true
-				default:
-					args = append(args, arg)
-				}
-			}
-			var err error
-			switch subCmd {
-			case "bootstrap":
-				err = cmd.SecretsBootstrap(ctx, provider, args, dryRun, skipConfirm)
-			case "verify":
-				err = cmd.SecretsVerify(ctx, provider, args)
+		provider := ""
+		args := []string{}
+		dryRun := false
+		skipConfirm := false
+		if len(os.Args) >= 4 {
+			provider = os.Args[3]
+		}
+		// Parse remaining args for provider args and flags
+		for i := 4; i < len(os.Args); i++ {
+			arg := os.Args[i]
+			switch arg {
+			case "--dry-run", "--preview":
+				dryRun = true
+			case "-y", "--yes":
+				skipConfirm = true
 			default:
-				fmt.Println("Unknown secrets command:", subCmd)
-				usage()
-				os.Exit(1)
+				args = append(args, arg)
 			}
+		}
+		var err error
+		switch subCmd {
+		case "bootstrap":
+			err = cmd.SecretsBootstrap(ctx, provider, args, dryRun, skipConfirm)
+		case "verify":
+			err = cmd.SecretsVerify(ctx, provider, args)
+		default:
+			fmt.Println("Unknown secrets command:", subCmd)
+			usage()
+			os.Exit(1)
+		}
 		if err != nil {
 			fmt.Println("❌", err)
 			os.Exit(1)

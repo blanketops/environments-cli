@@ -82,6 +82,27 @@ bops-env secrets bootstrap <provider> [args...] [flags]
 
 Placeholders are skipped (not written) so a dry run never clobbers existing real values.
 
+### .env file support (air-gapped)
+
+For local development without exporting env vars, create a `.env` file:
+
+```bash
+# Copy example
+cp .env.example ~/.env   # or ./.env
+
+# Edit with your real values
+# BOPS_GITHUB_API_TOKEN=ghp_xxx
+# BOPS_CROSSPLANE_GITHUB_TOKEN=ghp_xxx
+# BOPS_GITHUB_WEBHOOK_SECRET=your-secret
+```
+
+Priority order for secret resolution:
+1. Explicit `BOPS_*` env vars (CI/CD)
+2. Local `.env` file (`~/.env` or `./.env`)
+3. Docker `config.json` ghcr.io auth (for `blanketops` user)
+4. Legacy `GITHUB_TOKEN` / `GH_PAT` env vars
+5. Placeholder (skipped with warning)
+
 ### Examples
 
 ```bash

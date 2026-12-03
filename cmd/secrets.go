@@ -17,6 +17,7 @@ package cmd
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/joho/godotenv"
 	secretmanager "cloud.google.com/go/secretmanager/apiv1"
 	"cloud.google.com/go/secretmanager/apiv1/secretmanagerpb"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
@@ -35,6 +37,20 @@ import (
 	"github.com/hashicorp/vault/api"
 	"golang.org/x/crypto/ssh"
 )
+
+// loadDotEnv loads .env file from current dir or home dir if present.
+// Does not override existing environment variables.
+func loadDotEnv() {
+	// Try current directory first
+	if err := godotenv.Load(); err == nil {
+		return
+	}
+	// Try home directory
+	home, err := os.UserHomeDir()
+	if err == nil {
+		_ = godotenv.Load(filepath.Join(home, ".env"))
+	}
+}
 
 // isEncryptedPrivateKey reports whether raw is a passphrase-protected SSH
 // private key. Headless build/CI consumers cannot decrypt such keys, so
@@ -92,9 +108,33 @@ func DefaultSecretSet() (*SecretSet, error) {
 		GitKnownHosts:         knownHosts,
 		RegistryConfig:        registryConfigFromEnv(),
 		GitHubWebhookSecret:   envOr("BOPS_GITHUB_WEBHOOK_SECRET", "<REPLACE_WITH_WEBHOOK_SECRET>"),
-		GitHubAPIToken:        envOr("BOPS_GITHUB_API_TOKEN", "<REPLACE_WITH_GITHUB_TOKEN>"),
-		CrossplaneGitHubToken: envOr("BOPS_CROSSPLANE_GITHUB_TOKEN", "<REPLACE_WITH_CROSSPLANE_GITHUB_TOKEN>"),
+		GitHubAPIToken:        githubTokenWithFallback(),
+		CrossplaneGitHubToken: githubTokenWithFallback(),
 	}, nil
+}
+
+// githubTokenWithFallback returns the GitHub token from env var, docker config, or placeholder.
+func githubTokenWithFallback() string {
+	// 1. Env var (explicit override)
+	if v := strings.TrimSpace(os.Getenv("BOPS_GITHUB_API_TOKEN")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("BOPS_CROSSPLANE_GITHUB_TOKEN")); v != "" {
+		return v
+	}
+	// 2. Docker config.json (ghcr.io auth for blanketops)
+	if token := githubTokenFromDockerConfig(); token != "" {
+		return token
+	}
+	// 3. Env var fallbacks (legacy)
+	if v := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("GH_PAT")); v != "" {
+		return v
+	}
+	// 4. Placeholder
+	return "<REPLACE_WITH_GITHUB_TOKEN>"
 }
 
 // envOr returns the trimmed value of env var key, or fallback when unset/empty.
@@ -121,6 +161,42 @@ func registryConfigFromEnv() string {
 	host := envOr("BOPS_REGISTRY_HOST", "ghcr.io")
 	auth := base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
 	return fmt.Sprintf("{\"auths\":{%q:{\"username\":%q,\"password\":%q,\"auth\":%q}}}", host, user, token, auth)
+}
+
+// githubTokenFromDockerConfig extracts the GitHub token from ~/.docker/config.json
+// for the ghcr.io registry. Returns empty string if not found.
+func githubTokenFromDockerConfig() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	configPath := filepath.Join(home, ".docker", "config.json")
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return ""
+	}
+
+	var config struct {
+		Auths map[string]struct {
+			Auth string `json:"auth"`
+		} `json:"auths"`
+	}
+	if err := json.Unmarshal(data, &config); err != nil {
+		return ""
+	}
+
+	if authEntry, ok := config.Auths["ghcr.io"]; ok {
+		decoded, err := base64.StdEncoding.DecodeString(authEntry.Auth)
+		if err != nil {
+			return ""
+		}
+		// Format is "username:token"
+		parts := strings.SplitN(string(decoded), ":", 2)
+		if len(parts) == 2 && parts[0] == "blanketops" {
+			return parts[1]
+		}
+	}
+	return ""
 }
 
 // isPlaceholder reports whether v is an unfilled placeholder value. Bootstrap
@@ -542,9 +618,9 @@ func NewVaultBootstrapper(addr, token, mount string) (*VaultBootstrapper, error)
 
 func (b *VaultBootstrapper) ProviderName() string { return "HashiCorp Vault" }
 
-func (b *VaultBootstrapper) writeSecret(ctx context.Context, path, value string) error {
+func (b *VaultBootstrapper) writeSecret(ctx context.Context, path, key, value string) error {
 	fullPath := fmt.Sprintf("%s/data/%s", strings.TrimPrefix(b.mount, "/"), path)
-	data := map[string]interface{}{"data": map[string]interface{}{"value": value}}
+	data := map[string]interface{}{"data": map[string]interface{}{key: value}}
 	_, err := b.client.Logical().Write(fullPath, data)
 	return err
 }
@@ -554,15 +630,16 @@ func (b *VaultBootstrapper) Bootstrap(ctx context.Context, s *SecretSet) error {
 
 	secrets := []struct {
 		path  string
+		key   string
 		value string
 	}{
-		{path: "blanketops/environments/git/ssh-privatekey", value: s.GitSSHPrivateKey},
-		{path: "blanketops/environments/git/ssh-publickey", value: s.GitSSHPublicKey},
-		{path: "blanketops/environments/git/known-hosts", value: s.GitKnownHosts},
-		{path: "blanketops/environments/registry/config", value: s.RegistryConfig},
-		{path: "blanketops/environments/github/webhook/secret", value: s.GitHubWebhookSecret},
-		{path: "blanketops/environments/github/api/token", value: s.GitHubAPIToken},
-		{path: "blanketops/environments/crossplane/github/token", value: s.CrossplaneGitHubToken},
+		{path: "blanketops/environments/git/ssh-privatekey", key: "value", value: s.GitSSHPrivateKey},
+		{path: "blanketops/environments/git/ssh-publickey", key: "value", value: s.GitSSHPublicKey},
+		{path: "blanketops/environments/git/known-hosts", key: "value", value: s.GitKnownHosts},
+		{path: "blanketops/environments/registry/config", key: "value", value: s.RegistryConfig},
+		{path: "blanketops/environments/github/webhook/secret", key: "value", value: s.GitHubWebhookSecret},
+		{path: "blanketops/environments/github/api/token", key: "value", value: s.GitHubAPIToken},
+		{path: "blanketops/environments/crossplane/github/token", key: "token", value: s.CrossplaneGitHubToken},
 	}
 
 	for _, sec := range secrets {
@@ -571,7 +648,7 @@ func (b *VaultBootstrapper) Bootstrap(ctx context.Context, s *SecretSet) error {
 			continue
 		}
 		fmt.Printf("  Creating %s...\n", sec.path)
-		if err := b.writeSecret(ctx, sec.path, sec.value); err != nil {
+		if err := b.writeSecret(ctx, sec.path, sec.key, sec.value); err != nil {
 			return fmt.Errorf("write secret %s: %w", sec.path, err)
 		}
 	}
@@ -632,6 +709,9 @@ func (b *VaultBootstrapper) Preview(secrets *SecretSet) string {
 // ---------------------------------------------------------------------------
 
 func SecretsBootstrap(ctx context.Context, provider string, args []string, dryRun, skipConfirm bool) error {
+	// Load .env file for air-gapped local development
+	loadDotEnv()
+
 	var bootstrapper SecretBootstrapper
 	var err error
 
@@ -708,6 +788,8 @@ func SecretsBootstrap(ctx context.Context, provider string, args []string, dryRu
 }
 
 func SecretsVerify(ctx context.Context, provider string, args []string) error {
+	loadDotEnv()
+
 	var bootstrapper SecretBootstrapper
 	var err error
 
