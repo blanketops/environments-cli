@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -216,6 +217,57 @@ func placeholderRegistryConfig() string {
 	return fmt.Sprintf("{\"auths\":{\"https://index.docker.io/v1/\":{\"auth\":\"%s\"}}}", auth)
 }
 
+// SecretsInit creates a .env file from .env.example in the current directory or home.
+func SecretsInit() error {
+	examplePath := ".env.example"
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("get home dir: %w", err)
+	}
+
+	// Check if .env.example exists in current dir
+	if _, err := os.Stat(examplePath); os.IsNotExist(err) {
+		// Try in the CLI source directory (where it's embedded)
+		if _, err := os.Stat(filepath.Join(home, "BlanketOps", "sources", "environments-cli", ".env.example")); err == nil {
+			examplePath = filepath.Join(home, "BlanketOps", "sources", "environments-cli", ".env.example")
+		} else {
+			return fmt.Errorf(".env.example not found in current directory or ~/BlanketOps/sources/environments-cli/")
+		}
+	}
+
+	// Read the example
+	data, err := os.ReadFile(examplePath)
+	if err != nil {
+		return fmt.Errorf("read .env.example: %w", err)
+	}
+
+	// Determine target .env path (current dir takes priority)
+	targetPath := ".env"
+	if _, err := os.Stat(".env"); err == nil {
+		// Current dir .env exists - use it (will skip to avoid overwrite)
+		targetPath = ".env"
+	} else {
+		// Create in current dir by default
+		targetPath = ".env"
+	}
+
+	// Check if target already exists
+	if _, err := os.Stat(targetPath); err == nil {
+		fmt.Printf(".env already exists at %s — skipping (use --force to overwrite)\n", targetPath)
+		return nil
+	}
+
+	// Write .env
+	if err := os.WriteFile(targetPath, data, 0600); err != nil {
+		return fmt.Errorf("write .env: %w", err)
+	}
+
+	fmt.Printf("Created %s from .env.example\n", targetPath)
+	fmt.Println("Edit it with your secret values, then run:")
+	fmt.Println("  bops-env secrets bootstrap vault http://localhost:8200 root-token secret")
+	return nil
+}
+
 // execCommand runs a command and returns stdout. Used for ssh-keyscan.
 func execCommand(name string, args ...string) ([]byte, error) {
 	cmd := exec.Command(name, args...)
@@ -288,6 +340,11 @@ func (b *AWSBootstrapper) createSecret(ctx context.Context, name, description, v
 	return err
 }
 
+// writeSecret writes or updates a single secret by name (for push command).
+func (b *AWSBootstrapper) writeSecret(ctx context.Context, name, value string) error {
+	return b.createSecret(ctx, name, "BlanketOps Environments secret", value)
+}
+
 func (b *AWSBootstrapper) Bootstrap(ctx context.Context, s *SecretSet) error {
 	fmt.Printf("Bootstrapping BlanketOps Environments secrets in %s (region: %s)\n", b.ProviderName(), b.region)
 
@@ -335,7 +392,7 @@ func (b *AWSBootstrapper) Preview(secrets *SecretSet) string {
 	var lines []string
 	lines = append(lines, fmt.Sprintf("Bootstrap preview for %s (region: %s)", b.ProviderName(), b.region))
 	lines = append(lines, "")
-	
+
 	secs := []struct {
 		name        string
 		description string
@@ -349,7 +406,7 @@ func (b *AWSBootstrapper) Preview(secrets *SecretSet) string {
 		{name: "environments/github/api/token", description: "BlanketOps Environments GitHub API token for environments controller", value: secrets.GitHubAPIToken},
 		{name: "environments/crossplane/github/token", description: "BlanketOps Environments Crossplane GitHub provider token", value: secrets.CrossplaneGitHubToken},
 	}
-	
+
 	for _, sec := range secs {
 		fullName := b.fullName(sec.name)
 		if isPlaceholder(sec.value) {
@@ -523,6 +580,11 @@ func (b *GCPBootstrapper) createSecret(ctx context.Context, name, value string) 
 		},
 	})
 	return err
+}
+
+// writeSecret writes or updates a single secret by name (for push command).
+func (b *GCPBootstrapper) writeSecret(ctx context.Context, name, value string) error {
+	return b.createSecret(ctx, name, value)
 }
 
 func (b *GCPBootstrapper) Bootstrap(ctx context.Context, s *SecretSet) error {
@@ -832,4 +894,144 @@ func SecretsVerify(ctx context.Context, provider string, args []string) error {
 	}
 
 	return bootstrapper.Verify(ctx)
+}
+
+// SecretsPush pushes a single secret to a provider's secret store.
+func SecretsPush(ctx context.Context, provider, secretName, value string, providerArgs []string) error {
+	loadDotEnv()
+
+	// Resolve the secret value
+	resolvedValue, err := resolveSecretValue(value, secretName)
+	if err != nil {
+		return fmt.Errorf("resolve secret value: %w", err)
+	}
+
+	// Map logical secret name to provider-specific path
+	path := mapSecretNameToPath(secretName)
+	if path == "" {
+		return fmt.Errorf("unknown secret name: %s", secretName)
+	}
+
+	var bootstrapper SecretBootstrapper
+
+	switch provider {
+	case "aws":
+		if len(providerArgs) < 1 {
+			return errors.New("usage: bops-env secrets push aws <secret-name> [value] <region> [path-prefix]")
+		}
+		region := providerArgs[0]
+		pathPrefix := "/blanketops"
+		if len(providerArgs) >= 2 {
+			pathPrefix = providerArgs[1]
+		}
+		bootstrapper, err = NewAWSBootstrapper(ctx, region, pathPrefix)
+	case "azure":
+		if len(providerArgs) < 1 {
+			return errors.New("usage: bops-env secrets push azure <secret-name> [value] <vault-url>")
+		}
+		bootstrapper, err = NewAzureBootstrapper(ctx, providerArgs[0])
+	case "gcp":
+		if len(providerArgs) < 1 {
+			return errors.New("usage: bops-env secrets push gcp <secret-name> [value] <project-id>")
+		}
+		bootstrapper, err = NewGCPBootstrapper(ctx, providerArgs[0])
+	case "vault":
+		if len(providerArgs) < 2 {
+			return errors.New("usage: bops-env secrets push vault <secret-name> [value] <addr> <token> [mount]")
+		}
+		mount := "secret"
+		if len(providerArgs) >= 3 {
+			mount = providerArgs[2]
+		}
+		bootstrapper, err = NewVaultBootstrapper(providerArgs[0], providerArgs[1], mount)
+	default:
+		return fmt.Errorf("unknown provider: %s (supported: aws, azure, gcp, vault)", provider)
+	}
+
+	if err != nil {
+		return fmt.Errorf("create %s bootstrapper: %w", provider, err)
+	}
+
+	// Write the secret using the provider's write method
+	return writeSecretWithBootstrapper(ctx, bootstrapper, path, resolvedValue)
+}
+
+// resolveSecretValue resolves the secret value from various sources.
+// Priority: explicit value > @file > stdin > env var > error
+func resolveSecretValue(value, secretName string) (string, error) {
+	// Explicit value provided
+	if value != "" && !strings.HasPrefix(value, "@") {
+		return value, nil
+	}
+
+	// Read from file (@/path/to/file)
+	if strings.HasPrefix(value, "@") {
+		filePath := strings.TrimPrefix(value, "@")
+		data, err := os.ReadFile(filePath)
+		if err != nil {
+			return "", fmt.Errorf("read secret file %s: %w", filePath, err)
+		}
+		return strings.TrimSpace(string(data)), nil
+	}
+
+	// Read from stdin if piped
+	stat, _ := os.Stdin.Stat()
+	if (stat.Mode() & os.ModeCharDevice) == 0 {
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return "", fmt.Errorf("read stdin: %w", err)
+		}
+		return strings.TrimSpace(string(data)), nil
+	}
+
+	// Read from environment variable (BOPS_<SECRET_NAME>_VALUE)
+	envVar := "BOPS_" + strings.ToUpper(strings.ReplaceAll(secretName, "/", "_")) + "_VALUE"
+	if v := strings.TrimSpace(os.Getenv(envVar)); v != "" {
+		return v, nil
+	}
+
+	return "", fmt.Errorf("no secret value provided (use explicit value, @file, stdin pipe, or %s env var)", envVar)
+}
+
+// mapSecretNameToPath maps logical secret names to provider paths.
+func mapSecretNameToPath(name string) string {
+	switch name {
+	case "git/ssh-privatekey":
+		return "blanketops/environments/git/ssh-privatekey"
+	case "git/ssh-publickey":
+		return "blanketops/environments/git/ssh-publickey"
+	case "git/known-hosts":
+		return "blanketops/environments/git/known-hosts"
+	case "registry/config":
+		return "blanketops/environments/registry/config"
+	case "github/webhook/secret":
+		return "blanketops/environments/github/webhook/secret"
+	case "github/api/token":
+		return "blanketops/environments/github/api/token"
+	case "crossplane/github/token":
+		return "blanketops/environments/crossplane/github/token"
+	default:
+		return ""
+	}
+}
+
+// writeSecretWithBootstrapper writes a single secret using the bootstrapper's internal methods.
+func writeSecretWithBootstrapper(ctx context.Context, b SecretBootstrapper, path, value string) error {
+	switch bootstrapper := b.(type) {
+	case *AWSBootstrapper:
+		return bootstrapper.writeSecret(ctx, path, value)
+	case *AzureBootstrapper:
+		return bootstrapper.setSecret(ctx, path, value)
+	case *GCPBootstrapper:
+		return bootstrapper.writeSecret(ctx, path, value)
+	case *VaultBootstrapper:
+		// Determine the key based on path
+		key := "value"
+		if strings.HasSuffix(path, "crossplane/github/token") {
+			key = "token"
+		}
+		return bootstrapper.writeSecret(ctx, path, key, value)
+	default:
+		return fmt.Errorf("unsupported provider type for push")
+	}
 }

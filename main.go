@@ -93,7 +93,9 @@ var usageEntries = [][]usageEntry{
 	},
 	{
 		{"bops-env secrets bootstrap <provider> [args...]", "Bootstrap BlanketOps secrets into a secret store (aws, azure, gcp, vault)"},
+		{"bops-env secrets push <provider> <secret-name> [value]", "Push a single secret to a secret store (reads from stdin/file/env if value omitted)"},
 		{"bops-env secrets verify <provider> [args...]", "Verify bootstrapped secrets exist in a secret store"},
+		{"bops-env secrets init", "Create .env file from .env.example"},
 	},
 	{
 		{"bops-env report [flags]", "Send test/benchmark results to Allure server"},
@@ -166,77 +168,95 @@ Examples:
 
 	helpCluster = `Manage kind clusters for local development.
 
-Usage:
-  bops-env cluster <command> [name]
+	Usage:
+	  bops-env cluster <command> [name]
 
-Commands:
-  up      Create the named cluster if it doesn't exist
-  down    Delete the named cluster
-  status  Show whether the named cluster exists
+	Commands:
+	  up      Create the named cluster if it doesn't exist
+	  down    Delete the named cluster
+	  status  Show whether the named cluster exists
 
-Examples:
-  bops-env cluster up
-  bops-env cluster up my-cluster
-  bops-env cluster status
-  bops-env cluster down
-`
+	Examples:
+	  bops-env cluster up
+	  bops-env cluster up my-cluster
+	  bops-env cluster status
+	  bops-env cluster down
+	`
 
-	helpSecrets = `Bootstrap and verify BlanketOps secrets in external secret stores.
+	helpSecrets = `Bootstrap, push, and verify BlanketOps secrets in external secret stores.
 
-Usage:
-  bops-env secrets <command> <provider> [args...] [flags]
+	Usage:
+	  bops-env secrets <command> <provider> [args...] [flags]
 
-Commands:
-  bootstrap  Create all required BlanketOps secrets in the provider
-  verify     List and verify existing BlanketOps secrets in the provider
+	Commands:
+	  bootstrap  Create all required BlanketOps secrets in the provider
+	  push       Push a single secret to the provider
+	  verify     List and verify existing BlanketOps secrets in the provider
 
-Providers:
-  aws     AWS Secrets Manager
-          Args: <region> [path-prefix]
-          Example: bops-env secrets bootstrap aws us-east-1 /blanketops
+	Providers:
+	  aws     AWS Secrets Manager
+	          Args: <region> [path-prefix]
+	          Example: bops-env secrets bootstrap aws us-east-1 /blanketops
 
-  azure     Azure Key Vault
-          Args: <vault-url>
-          Example: bops-env secrets bootstrap azure https://myvault.vault.azure.net
+	  azure     Azure Key Vault
+	          Args: <vault-url>
+	          Example: bops-env secrets bootstrap azure https://myvault.vault.azure.net
 
-  gcp       Google Cloud Secret Manager
-          Args: <project-id>
-          Example: bops-env secrets bootstrap gcp my-gcp-project
+	  gcp       Google Cloud Secret Manager
+	          Args: <project-id>
+	          Example: bops-env secrets bootstrap gcp my-gcp-project
 
-  vault     HashiCorp Vault (KV v2)
-          Args: <addr> <token> [mount]
-          Example: bops-env secrets bootstrap vault http://vault:8200 root secret
+	  vault     HashiCorp Vault (KV v2)
+	          Args: <addr> <token> [mount]
+	          Example: bops-env secrets bootstrap vault http://vault:8200 root secret
 
-Flags (for bootstrap):
-  --dry-run, --preview    Show what operations would be performed without executing
-  -y, --yes               Skip confirmation prompt (for automation)
+	Flags (for bootstrap):
+	  --dry-run, --preview    Show what operations would be performed without executing
+	  -y, --yes               Skip confirmation prompt (for automation)
 
-Secret values (resolved in priority order):
-  1. Explicit BOPS_* env vars (CI/CD):
-     BOPS_GITHUB_API_TOKEN, BOPS_CROSSPLANE_GITHUB_TOKEN,
-     BOPS_GITHUB_WEBHOOK_SECRET, BOPS_SSH_PRIVATE_KEY_FILE,
-     BOPS_SSH_PUBLIC_KEY_FILE, BOPS_REGISTRY_CONFIG,
-     BOPS_GHCR_USER, BOPS_GHCR_TOKEN, BOPS_REGISTRY_HOST
-  2. Local .env file (~/.env or ./.env):
-     Same BOPS_* keys as above
-  3. Docker config.json ghcr.io auth (for blanketops user)
-  4. Legacy GITHUB_TOKEN / GH_PAT env vars
-  5. Placeholder (skipped with warning)
+	Secret values (resolved in priority order):
+	  1. Explicit BOPS_* env vars (CI/CD):
+	     BOPS_GITHUB_API_TOKEN, BOPS_CROSSPLANE_GITHUB_TOKEN,
+	     BOPS_GITHUB_WEBHOOK_SECRET, BOPS_SSH_PRIVATE_KEY_FILE,
+	     BOPS_SSH_PUBLIC_KEY_FILE, BOPS_REGISTRY_CONFIG,
+	     BOPS_GHCR_USER, BOPS_GHCR_TOKEN, BOPS_REGISTRY_HOST
+	  2. Local .env file (~/.env or ./.env):
+	     Same BOPS_* keys as above
+	  3. Docker config.json ghcr.io auth (for blanketops user)
+	  4. Legacy GITHUB_TOKEN / GH_PAT env vars
+	  5. Placeholder (skipped with warning)
 
-Examples:
-  bops-env secrets bootstrap aws us-east-1
-  bops-env secrets bootstrap aws us-east-1 --dry-run
-  bops-env secrets bootstrap gcp my-project --preview
-  bops-env secrets bootstrap vault http://vault:8200 token secret -y
-  bops-env secrets verify gcp my-project
+	Push command:
+	  bops-env secrets push <provider> <secret-name> [value]
+  
+	  secret-name: One of: git/ssh-privatekey, git/ssh-publickey, git/known-hosts,
+	               registry/config, github/webhook/secret, github/api/token,
+	               crossplane/github/token
+               
+	  value: Optional. If omitted, reads from:
+	    - @/path/to/file (file contents)
+	    - stdin (piped input)
+	    - BOPS_<SECRET_NAME>_VALUE environment variable
+  
+	  Provider args: Same as bootstrap command
 
-Environment file:
-  cp .env.example ~/.env   # or ./.env
-  # edit ~/.env with real values
-  bops-env secrets bootstrap vault http://vault:8200 token secret
-`
+	Examples:
+	  bops-env secrets bootstrap aws us-east-1
+	  bops-env secrets bootstrap aws us-east-1 --dry-run
+	  bops-env secrets bootstrap gcp my-project --preview
+	  bops-env secrets bootstrap vault http://vault:8200 token secret -y
+	  bops-env secrets verify gcp my-project
+	  bops-env secrets push vault git/ssh-privatekey @/path/to/id_ed25519
+	  bops-env secrets push vault github/api/token \$MY_GITHUB_TOKEN
+	  cat secret.txt | bops-env secrets push vault registry/config
 
-	helpReport = `Send test/benchmark results to Allure server.
+	Environment file:
+		 cp .env.example ~/.env   # or ./.env
+		 # edit ~/.env with real values
+		 bops-env secrets bootstrap vault http://vault:8200 token secret
+		`
+
+		helpReport = `Send test/benchmark results to Allure server.
 
 Usage:
   bops-env report [flags]
@@ -528,8 +548,22 @@ func main() {
 		switch subCmd {
 		case "bootstrap":
 			err = cmd.SecretsBootstrap(ctx, provider, args, dryRun, skipConfirm)
+		case "push":
+			if len(os.Args) < 5 {
+				fmt.Println("Usage: bops-env secrets push <provider> <secret-name> [value]")
+				usage()
+				os.Exit(1)
+			}
+			secretName := os.Args[4]
+			value := ""
+			if len(os.Args) >= 6 {
+				value = os.Args[5]
+			}
+			err = cmd.SecretsPush(ctx, provider, secretName, value, args)
 		case "verify":
 			err = cmd.SecretsVerify(ctx, provider, args)
+		case "init":
+			err = cmd.SecretsInit()
 		default:
 			fmt.Println("Unknown secrets command:", subCmd)
 			usage()
