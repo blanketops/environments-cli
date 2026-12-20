@@ -29,7 +29,7 @@ func InstallCrossplane() error {
 	repoURL := "https://charts.crossplane.io/stable"
 	chart := "crossplane-stable/crossplane"
 	version := normalizeHelmVersion(getenv("VERSION", ""))
-	timeout := getenv("TIMEOUT", "5m")
+	timeout := getenv("TIMEOUT", "15m")
 
 	if err := requireBinary("helm"); err != nil {
 		return err

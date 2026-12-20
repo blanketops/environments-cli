@@ -1,6 +1,24 @@
+# Crossplane upjet-github provider.
+#
+# Pin: v0.23.0 — the newest xpkg-published line is v0.22.0+ (all builds since
+# the provider's crossplane-v2 migration; pre-v2 tags such as v0.21.x exist as
+# GitHub releases but are NOT published to xpkg, so the package manager cannot
+# install them). v0.23.0 runs ~150 controllers (legacy + "m." modern API
+# groups), which makes its startup sensitive on small/local clusters — the
+# DeploymentRuntimeConfig below gives the pod guaranteed resources for that
+# startup burst.
 apiVersion: pkg.crossplane.io/v1
 kind: Provider
 metadata:
   name: crossplane-contrib-provider-upjet-github
+  labels:
+    blanketops.dev/managed: "true"
 spec:
-  package: xpkg.upbound.io/crossplane-contrib/provider-upjet-github:v0.18.7
+  package: xpkg.upbound.io/crossplane-contrib/provider-upjet-github:v0.23.0
+  packagePullPolicy: IfNotPresent
+  revisionActivationPolicy: Automatic
+  revisionHistoryLimit: 1
+  runtimeConfigRef:
+    apiVersion: pkg.crossplane.io/v1beta1
+    kind: DeploymentRuntimeConfig
+    name: upjet-github

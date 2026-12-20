@@ -104,7 +104,10 @@ var registry = []Dependency{
 	{
 		Name:        "crossplane",
 		Description: "Crossplane — infrastructure orchestration",
-		Manifests:   []string{"dependencies/crossplane/provider.yaml"},
+		Manifests: []string{
+			"dependencies/crossplane/deploymentruntimeconfig.yaml",
+			"dependencies/crossplane/provider.yaml",
+		},
 		Namespace:   "crossplane-system",
 		HelmRelease: "crossplane",
 		install: func() error {
@@ -112,12 +115,20 @@ var registry = []Dependency{
 				return err
 			}
 			// Needs Crossplane core (just installed above) already
-			// running — its CRD is what this Provider resource uses.
-			return DependenciesInstall([]string{"dependencies/crossplane/provider.yaml"})
+			// running — its CRDs are what these resources use. The
+			// runtime config must exist before the Provider so the
+			// first provider pod already gets its resources.
+			return DependenciesInstall([]string{
+				"dependencies/crossplane/deploymentruntimeconfig.yaml",
+				"dependencies/crossplane/provider.yaml",
+			})
 		},
 		uninstall: func() error {
 			_ = helmUninstall("crossplane", "crossplane-system")
-			return UninstallManifests([]string{"dependencies/crossplane/provider.yaml"})
+			return UninstallManifests([]string{
+				"dependencies/crossplane/deploymentruntimeconfig.yaml",
+				"dependencies/crossplane/provider.yaml",
+			})
 		},
 	},
 	{
