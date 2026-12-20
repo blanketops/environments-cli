@@ -1,0 +1,28 @@
+# Runtime config for the upjet-github provider pod.
+#
+# The provider starts informers for ~150 CRDs concurrently at boot and must
+# sync them within controller-runtime's hard 2-minute cache-sync budget (the
+# binary exposes no flag to extend it). On kind/local clusters an unlucky
+# startup misses that budget and the pod crash-loops with
+# "timed out waiting for cache to be synced". Guaranteed requests keep the
+# startup burst schedulable; no CPU limit so it can burst across node cores.
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: upjet-github
+  labels:
+    blanketops.dev/managed: "true"
+spec:
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 512Mi
+                limits:
+                  memory: 2Gi
